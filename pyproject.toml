@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "wordstudy-wx"
-version = "0.3.0"
+version = "0.95b2"
 description = "Cross-platform wxPython Bible study application for MySword and MyBible modules"
 readme = "README.md"
 requires-python = ">=3.10"

@@ -40,9 +40,9 @@ jobs:
       - name: Check Debian package
         run: |
           sh packaging/build-deb.sh
-          dpkg-deb --info ../wordstudy-wx_0.3.0-1_all.deb
-          dpkg-deb --contents ../wordstudy-wx_0.3.0-1_all.deb
-          dpkg-deb -f ../wordstudy-wx_0.3.0-1_all.deb Depends | grep -F python3-certifi
+          dpkg-deb --info ../wordstudy-wx_0.95~b2-1_all.deb
+          dpkg-deb --contents ../wordstudy-wx_0.95~b2-1_all.deb
+          dpkg-deb -f ../wordstudy-wx_0.95~b2-1_all.deb Depends | grep -F python3-certifi
       - name: Launch wx frame in Xvfb
         env:
           XDG_DATA_HOME: ${{ runner.temp }}/wordstudy-wx-test

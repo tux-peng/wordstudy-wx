@@ -13,7 +13,7 @@ cp "$ROOT/README.md" "$PACKAGE/usr/share/doc/wordstudy-wx/README.md"
 cp "$ROOT/LICENSE" "$PACKAGE/usr/share/doc/wordstudy-wx/copyright"
 cat > "$PACKAGE/DEBIAN/control" <<'CONTROL'
 Package: wordstudy-wx
-Version: 0.3.0-1
+Version: 0.95~b2-1
 Architecture: all
 Maintainer: WordStudy contributors <noreply@example.invalid>
 Section: education
@@ -36,4 +36,4 @@ chmod +x "$PACKAGE/usr/bin/wordstudy"
 ln -s wordstudy "$PACKAGE/usr/bin/wordstudy-wx"
 cp "$ROOT/packaging/org.wordstudy.WordStudyWX.svg" "$PACKAGE/usr/share/icons/hicolor/scalable/apps/"
 sed 's|^Exec=.*|Exec=wordstudy|' "$ROOT/packaging/org.wordstudy.WordStudyWX.desktop" > "$PACKAGE/usr/share/applications/org.wordstudy.WordStudyWX.desktop"
-dpkg-deb --build --root-owner-group "$PACKAGE" "$ROOT/../wordstudy-wx_0.3.0-1_all.deb"
+dpkg-deb --build --root-owner-group "$PACKAGE" "$ROOT/../wordstudy-wx_0.95~b2-1_all.deb"

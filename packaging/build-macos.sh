@@ -65,6 +65,7 @@ ZIP="$DIST/WordStudy-macOS-$ARCH.zip"
 import plistlib
 import sys
 from pathlib import Path
+from packaging.version import Version
 
 path = Path(sys.argv[1])
 with path.open("rb") as stream:
@@ -75,8 +76,14 @@ if not icon_name:
 icon_path = path.parent / "Resources" / icon_name
 if not icon_path.is_file() and not icon_path.with_suffix(".icns").is_file():
     raise SystemExit(f"Missing bundled icon: {icon_path}")
-info["CFBundleShortVersionString"] = sys.argv[2]
-info["CFBundleVersion"] = sys.argv[2]
+# Apple's bundle version fields use numeric components, not PEP 440 suffixes.
+version = Version(sys.argv[2])
+info["CFBundleShortVersionString"] = f"{version.major}.{version.minor}.{version.micro}"
+info["CFBundleVersion"] = (
+    f"{version.major}.{version.minor}.{version.pre[1]}" if version.pre
+    else info["CFBundleShortVersionString"]
+)
+info["WordStudyVersion"] = str(version)
 with path.open("wb") as stream:
     plistlib.dump(info, stream)
 PYCODE
