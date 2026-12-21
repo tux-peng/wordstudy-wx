@@ -15,7 +15,7 @@ Cross-platform Bible study application using wxPython. Reads unencrypted MySword
 On Artix/Arch:
 
 ```sh
-sudo pacman -S python python-wxpython wxwidgets-gtk3 python-pipx
+sudo pacman -S python python-wxpython wxwidgets-gtk3 python-certifi python-pipx
 git clone https://github.com/tux-peng/wordstudy-wx.git
 cd wordstudy-wx
 bash install.sh pipx
@@ -23,7 +23,7 @@ bash install.sh pipx
 
 Use bash install.sh pip for a private pip virtual environment. Both methods use system site packages to access the distribution's wxPython. The installer adds a desktop launcher unless --no-desktop is supplied as the second argument.
 
-On Debian/Ubuntu, install python3-wxgtk4.0 (4.2 or newer), python3-venv and pipx. On Fedora, install python3-wxpython4 and pipx. On Windows/macOS, use a supported Python with available wxPython wheels and run python -m pip install . from the checkout.
+On Debian/Ubuntu, install python3-wxgtk4.0 (4.2 or newer), python3-certifi, python3-venv and pipx. On Fedora, install python3-wxpython4, python3-certifi and pipx. On Windows/macOS, use a supported Python with available wxPython wheels and run python -m pip install . from the checkout.
 
 Launch with **wordstudy**, or from the checkout:
 
@@ -97,9 +97,19 @@ separate Intel and Apple Silicon archives on native runners and uploads them
 after checking the frozen executable. Both macOS and Windows use the same SVG
 artwork, converted at build time; Pillow is only a build dependency.
 
+Both portable builds include Certifi's CA certificate bundle. The module
+downloaders use it alongside the system trust store for verified HTTPS
+connections, including hostname checks. No separate Python or certificate
+installation is needed for the bundled apps. The frozen executable's
+`--check-imports` check also verifies that the CA file can be loaded.
+Rebuild with an updated Certifi dependency to refresh the bundled roots.
+
 ## Tests
 
+Headless tests require Certifi (install it in your test environment):
+
 ```sh
+python -m pip install certifi
 python -m unittest discover -s tests -v
 ```
 

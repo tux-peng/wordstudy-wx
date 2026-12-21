@@ -46,6 +46,8 @@ ZIP="$DIST/WordStudy-macOS-$ARCH.zip"
     --hidden-import wx.stc \
     --hidden-import wx.html \
     --exclude-module gi \
+    --collect-data certifi \
+    --copy-metadata certifi \
     --add-data "$ROOT/LICENSE:." \
     --workpath "$BUILD/pyinstaller" \
     --specpath "$BUILD" \
@@ -81,7 +83,7 @@ PYCODE
 codesign --force --sign - "$APP"
 codesign --verify --deep --strict "$APP"
 
-# Verify frozen imports without opening a window or touching the user's library.
+# Verify frozen imports and CA bundle without opening a window or touching user data.
 "$APP/Contents/MacOS/WordStudy" --check-imports
 
 # ditto preserves bundle symlinks and executable permissions in the ZIP.

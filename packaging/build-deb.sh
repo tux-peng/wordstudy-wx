@@ -20,7 +20,7 @@ Section: education
 Priority: optional
 Conflicts: wordstudy-gtk
 Replaces: wordstudy-gtk
-Depends: python3 (>= 3.10), python3-wxgtk4.0 (>= 4.2)
+Depends: python3 (>= 3.10), python3-wxgtk4.0 (>= 4.2), python3-certifi
 Description: Native Linux Bible study with MySword and MyBible support
  Independent wxPython Bible study app with parallel translations,
  commentaries, dictionaries, study books, search, notes and bookmarks.

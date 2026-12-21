@@ -19,7 +19,10 @@ def main() -> int:
             return 2
         raise
     if "--check-imports" in sys.argv:
-        # For frozen/installed package checks without a display or user data.
+        # Also load the packaged CA bundle without requiring a network or display.
+        from .module_downloader import create_download_ssl_context
+
+        create_download_ssl_context()
         return 0
     return start()
 

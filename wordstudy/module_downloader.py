@@ -4,12 +4,15 @@ import io
 import os
 import json
 import re
+import ssl
 import tempfile
 import urllib.parse
 import urllib.request
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
+import certifi
+
 from .modules import Library, Module, ModuleError
 
 # Endpoint used by BibleMultiConverter's MyBibleZoneListDownloader.
@@ -42,13 +45,21 @@ class CatalogModule:
     urls: tuple[str, ...]
 
 
+def create_download_ssl_context() -> ssl.SSLContext:
+    """Trust system CAs plus Certifi's portable CA bundle, with verification enabled."""
+    context = ssl.create_default_context()
+    context.load_verify_locations(cafile=certifi.where())
+    return context
+
+
 def _read_url(url: str, limit: int) -> bytes:
     parsed = urllib.parse.urlsplit(url)
     if parsed.scheme not in ("https", "http") or not parsed.hostname:
         raise DownloadError("Only HTTP(S) URLs are supported")
     request = urllib.request.Request(url, headers={"User-Agent": "WordStudy/1.0"})
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
+        with urllib.request.urlopen(request, timeout=30,
+                                    context=create_download_ssl_context()) as response:
             final = urllib.parse.urlsplit(response.geturl())
             if final.scheme not in ("https", "http"):
                 raise DownloadError("Unsupported redirect")

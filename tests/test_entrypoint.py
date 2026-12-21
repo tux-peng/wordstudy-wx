@@ -21,6 +21,19 @@ class EntrypointTests(unittest.TestCase):
         fake = ModuleType("wordstudy.wx_app")
         fake.main = Mock()
         with patch.dict(sys.modules, {"wordstudy.wx_app": fake}), \
-                patch.object(sys, "argv", ["wordstudy", "--check-imports"]):
+                patch.object(sys, "argv", ["wordstudy", "--check-imports"]), \
+                patch("wordstudy.module_downloader.create_download_ssl_context") as load_cas:
             self.assertEqual(__main__.main(), 0)
+        fake.main.assert_not_called()
+        load_cas.assert_called_once_with()
+
+    def test_import_check_fails_when_bundle_cannot_load(self):
+        fake = ModuleType("wordstudy.wx_app")
+        fake.main = Mock()
+        with patch.dict(sys.modules, {"wordstudy.wx_app": fake}), \
+                patch.object(sys, "argv", ["wordstudy", "--check-imports"]), \
+                patch("wordstudy.module_downloader.create_download_ssl_context",
+                      side_effect=OSError("missing CA bundle")):
+            with self.assertRaisesRegex(OSError, "missing CA bundle"):
+                __main__.main()
         fake.main.assert_not_called()

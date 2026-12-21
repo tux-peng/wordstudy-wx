@@ -38,7 +38,8 @@ try {
         "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir", "--windowed",
         "--name", "WordStudy", "--icon", (Join-Path $Icons "WordStudy.ico"),
         "--paths", $Root, "--hidden-import", "wx.stc", "--hidden-import", "wx.html",
-        "--exclude-module", "gi", "--add-data", "${License}:.",
+        "--exclude-module", "gi", "--collect-data", "certifi",
+        "--copy-metadata", "certifi", "--add-data", "${License}:.",
         "--workpath", (Join-Path $Build "pyinstaller"),
         "--specpath", $Build, "--distpath", $Dist,
         (Join-Path $Root "packaging/windows_entry.py")
@@ -59,7 +60,7 @@ try {
     }
     $Process = Start-Process -FilePath $Exe -ArgumentList "--check-imports" -Wait -PassThru
     if ($Process.ExitCode -ne 0) {
-        throw "Frozen import check failed (exit code $($Process.ExitCode))"
+        throw "Frozen import or CA bundle check failed (exit code $($Process.ExitCode))"
     }
 
     @'

@@ -27,7 +27,7 @@ jobs:
       - name: Install system wxPython and virtual display
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y python3-wxgtk4.0 python3-venv xvfb
+          sudo apt-get install -y python3-wxgtk4.0 python3-certifi python3-venv xvfb
       - name: Confirm wx and Scintilla imports
         run: /usr/bin/python3 -c 'import wx, wx.stc; print(wx.version())'
       - name: Verify installed entry points
@@ -42,6 +42,7 @@ jobs:
           sh packaging/build-deb.sh
           dpkg-deb --info ../wordstudy-wx_0.3.0-1_all.deb
           dpkg-deb --contents ../wordstudy-wx_0.3.0-1_all.deb
+          dpkg-deb -f ../wordstudy-wx_0.3.0-1_all.deb Depends | grep -F python3-certifi
       - name: Launch wx frame in Xvfb
         env:
           XDG_DATA_HOME: ${{ runner.temp }}/wordstudy-wx-test
