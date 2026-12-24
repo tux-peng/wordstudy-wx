@@ -4,6 +4,7 @@ import shutil
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 from fixtures import create_samples
@@ -63,7 +64,7 @@ class ReaderSessionTests(unittest.TestCase):
 
     def _another_bible(self, rows):
         path = self.library.data_dir.parent / "other.bbl.mybible"
-        with sqlite3.connect(path) as conn:
+        with closing(sqlite3.connect(path)) as conn, conn:
             conn.execute("CREATE TABLE Bible (Book INTEGER, Chapter INTEGER, Verse INTEGER, Scripture TEXT)")
             conn.executemany("INSERT INTO Bible VALUES (?, ?, ?, ?)", rows)
         return self.library.import_file(path)[0]
@@ -142,7 +143,7 @@ class ReaderSessionTests(unittest.TestCase):
         session.save_note("My note")
         session.toggle_bookmark()
         # Simulate an existing personal database from before study resume.
-        with sqlite3.connect(session.userdata.path) as conn:
+        with closing(sqlite3.connect(session.userdata.path)) as conn, conn:
             conn.execute("DROP TABLE study_position")
         userdata = UserData(self.library.data_dir)
         self.assertEqual(userdata.get_study_position(), StudyPosition())
@@ -163,10 +164,10 @@ class ReaderSessionTests(unittest.TestCase):
 
     def test_bad_study_position_values_are_ignored(self):
         userdata = UserData(self.library.data_dir)
-        with sqlite3.connect(userdata.path) as conn:
+        with closing(sqlite3.connect(userdata.path)) as conn, conn:
             conn.execute("INSERT INTO study_position VALUES(1, ?)", ("not JSON",))
         self.assertEqual(userdata.get_study_position(), StudyPosition())
-        with sqlite3.connect(userdata.path) as conn:
+        with closing(sqlite3.connect(userdata.path)) as conn, conn:
             conn.execute("UPDATE study_position SET state=? WHERE id=1", ("""{
                 "book":{"module_key":123,"item":null,"scroll":[-1, 7]},
                 "dictionary":{"module_key":"dct/demo","item":"G25","scroll":[true, 99999999999]},
