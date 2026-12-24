@@ -10,10 +10,11 @@ import wx.stc as stc
 from .markup import plain_text, styled_spans
 from .wx_book_view import BookArticleView
 from .wx_module_manager import ModuleManagerDialog
-from .modules import Module, ModuleError
+from .modules import Library, Module, ModuleError
 from .preferences import COLOR_SCHEMES, DisplayPreferences, reader_color_values
 from .reader_service import ReaderSession
 from .references import BOOKS, Reference
+from .storage import StudyPanePosition, StudyPosition
 
 STYLE_TEXT = 0
 STYLE_NUMBER = 1
@@ -163,9 +164,9 @@ def segments_from_markup(raw: str, module: Module | None = None, *,
 
 
 class WordStudyWxFrame(wx.Frame):
-    def __init__(self) -> None:
+    def __init__(self, library: Library | None = None) -> None:
         super().__init__(None, title="WordStudy", size=(1310, 850))
-        self.session = ReaderSession()
+        self.session = ReaderSession(library)
         self._updating = False
         self._sync_guard = False
         self._text_zoom = 0
@@ -178,12 +179,16 @@ class WordStudyWxFrame(wx.Frame):
         self.dictionary_modules: list[Module] = []
         self.commentary_modules: list[Module] = []
         self.current_article: tuple[Module, str] | None = None
+        self._commentary_reference: Reference | None = None
+        self._dictionary_lookup_term = ""
+        self._pending_study_scroll: dict[str, tuple[int, int]] = {}
         self._build_ui()
         self.apply_display_preferences()
         self.CreateStatusBar()
-        self.refresh_modules()
+        self.refresh_modules(restore=self.session.userdata.get_study_position())
         self.Bind(wx.EVT_CLOSE, self.on_close)
         self.Show()
+        wx.CallAfter(self._apply_study_scroll)
 
     def _build_ui(self) -> None:
         panel = wx.Panel(self)
@@ -731,6 +736,8 @@ class WordStudyWxFrame(wx.Frame):
             picker.Destroy()
 
     def _bind_events(self):
+        self.main_tabs.Bind(wx.EVT_NOTEBOOK_PAGE_CHANGED, self._on_study_page_changed)
+        self.study.Bind(wx.EVT_NOTEBOOK_PAGE_CHANGED, self._on_study_page_changed)
         self.bible_choice.Bind(wx.EVT_CHOICE, self.on_bible_change)
         self.parallel_choice.Bind(wx.EVT_CHOICE, self.on_parallel_choice)
         self.parallel_toggle.Bind(wx.EVT_CHECKBOX, self.on_parallel_toggle)
@@ -752,7 +759,75 @@ class WordStudyWxFrame(wx.Frame):
         else:
             self.SetStatusText(text)
 
-    def refresh_modules(self) -> None:
+    def _selected_module_key(self, choice: wx.Choice, modules: list[Module]) -> str:
+        index = choice.GetSelection()
+        return self.session.module_key(modules[index]) if 0 <= index < len(modules) else ""
+
+    @staticmethod
+    def _tab_name(notebook: wx.Notebook) -> str:
+        index = notebook.GetSelection()
+        return notebook.GetPageText(index) if index != wx.NOT_FOUND else ""
+
+    @staticmethod
+    def _select_tab(notebook: wx.Notebook, name: str) -> None:
+        for index in range(notebook.GetPageCount()):
+            if notebook.GetPageText(index) == name:
+                notebook.SetSelection(index)
+                return
+
+    def _study_scroll(self, pane: str) -> tuple[int, int]:
+        # Hidden tabs may not have laid out their content yet. Retain their
+        # saved viewport until they become visible, even if we close first.
+        if pane in self._pending_study_scroll:
+            return self._pending_study_scroll[pane]
+        if pane == "book":
+            return tuple(self.article_view.GetViewStart())
+        view = self.commentary_view if pane == "commentary" else self.dictionary_view
+        return view.GetXOffset(), view.GetFirstVisibleLine()
+
+    def _capture_study_position(self) -> StudyPosition:
+        book_key = self._selected_module_key(self.book_choice, self.book_modules)
+        book_topic = (self.current_article[1] if self.current_article and
+                      self.session.module_key(self.current_article[0]) == book_key else "")
+        return StudyPosition(
+            book=StudyPanePosition(book_key, book_topic,
+                                   self._study_scroll("book") if book_topic else (0, 0)),
+            commentary=StudyPanePosition(
+                self._selected_module_key(self.commentary_choice, self.commentary_modules),
+                str(self._commentary_reference) if self._commentary_reference else "",
+                self._study_scroll("commentary"),
+            ),
+            dictionary=StudyPanePosition(
+                self._selected_module_key(self.dictionary_choice, self.dictionary_modules),
+                self._dictionary_lookup_term, self._study_scroll("dictionary"),
+            ),
+            main_tab=self._tab_name(self.main_tabs),
+            study_tab=self._tab_name(self.study),
+        )
+
+    def _on_study_page_changed(self, event) -> None:
+        event.Skip()
+        wx.CallAfter(self._apply_study_scroll)
+
+    def _apply_study_scroll(self) -> None:
+        if not self:
+            return
+        for pane, view in (("book", self.article_view), ("commentary", self.commentary_view),
+                           ("dictionary", self.dictionary_view)):
+            if pane not in self._pending_study_scroll or not view.IsShownOnScreen():
+                continue
+            x, y = self._pending_study_scroll.pop(pane)
+            if pane == "book":
+                view.Scroll(x, y)
+            else:
+                view.SetFirstVisibleLine(y)
+                view.SetXOffset(x)
+
+    def refresh_modules(self, *, restore: StudyPosition | None = None) -> None:
+        # Keep all three study panes stable during ordinary inventory refreshes
+        # (for example when changing Bible translation or importing a module).
+        position = restore if restore is not None else self._capture_study_position()
+        draft = self.dictionary_term.GetValue() if restore is None else None
         self._updating = True
         try:
             self.session.refresh_modules()
@@ -772,19 +847,45 @@ class WordStudyWxFrame(wx.Frame):
             self.commentary_modules = self.session.library.by_kind("cmt")
             self.dictionary_modules = self.session.library.by_kind("dct")
             self.book_modules = self.session.library.by_kind("bok") + self.session.library.by_kind("jor")
-            for choice, modules in ((self.commentary_choice, self.commentary_modules),
-                                    (self.dictionary_choice, self.dictionary_modules),
-                                    (self.book_choice, self.book_modules)):
-                old = choice.GetStringSelection()
+            for choice, modules, saved in (
+                (self.commentary_choice, self.commentary_modules, position.commentary),
+                (self.dictionary_choice, self.dictionary_modules, position.dictionary),
+                (self.book_choice, self.book_modules, position.book),
+            ):
                 choice.SetItems([m.label for m in modules])
                 if modules:
-                    index = next((i for i,m in enumerate(modules) if m.label == old), 0)
+                    index = next((i for i, module in enumerate(modules)
+                                  if self.session.module_key(module) == saved.module_key), 0)
                     choice.SetSelection(index)
+            if restore is not None:
+                self._select_tab(self.main_tabs, position.main_tab if self.book_modules else "Bible")
+                self._select_tab(self.study, position.study_tab)
             self.refresh_topics()
+            if (position.book.module_key and
+                    self._selected_module_key(self.book_choice, self.book_modules) == position.book.module_key and
+                    position.book.item in self.topic_list.GetItems()):
+                self.topic_list.SetStringSelection(position.book.item)
+                self.on_topic_selected(None)
+                if self.current_article:
+                    self._pending_study_scroll["book"] = position.book.scroll
+            self.dictionary_term.ChangeValue(position.dictionary.item)
+            self.lookup_dictionary()
+            if (position.dictionary.module_key and
+                    self._selected_module_key(self.dictionary_choice, self.dictionary_modules) == position.dictionary.module_key):
+                self._pending_study_scroll["dictionary"] = position.dictionary.scroll
+            if draft is not None:
+                self.dictionary_term.ChangeValue(draft)
         finally:
             self._updating = False
         self.adjust_parallel()
         self.render_chapter()
+        # Commentaries always follow the Bible. Do not apply a viewport
+        # belonging to a different passage even if the same module is used.
+        if (position.commentary.module_key and
+                self._selected_module_key(self.commentary_choice, self.commentary_modules) == position.commentary.module_key and
+                position.commentary.item == str(self.session.reference)):
+            self._pending_study_scroll["commentary"] = position.commentary.scroll
+        wx.CallAfter(self._apply_study_scroll)
 
     @staticmethod
     def _set_reference_choice(choice, values, labels, current):
@@ -1075,6 +1176,8 @@ class WordStudyWxFrame(wx.Frame):
             self.message(str(self.session.reference))
 
     def refresh_commentary(self) -> None:
+        self._pending_study_scroll.pop("commentary", None)
+        self._commentary_reference = self.session.reference
         index = self.commentary_choice.GetSelection()
         parts = []
         if 0 <= index < len(self.commentary_modules):
@@ -1089,8 +1192,10 @@ class WordStudyWxFrame(wx.Frame):
         render_segments(self.commentary_view, parts or [("No commentary available for this reference.", STYLE_TEXT)])
 
     def lookup_dictionary(self) -> None:
+        self._pending_study_scroll.pop("dictionary", None)
         index = self.dictionary_choice.GetSelection()
         term = self.dictionary_term.GetValue().strip()
+        self._dictionary_lookup_term = term
         parts = []
         if not self.dictionary_modules:
             parts.append(("Import a dictionary module to look up Strong's numbers and morphology codes.", STYLE_TEXT))
@@ -1112,6 +1217,7 @@ class WordStudyWxFrame(wx.Frame):
         self.refresh_topics()
 
     def refresh_topics(self) -> None:
+        self._pending_study_scroll.pop("book", None)
         index = self.book_choice.GetSelection()
         self.current_article = None
         self.article_image_names = []
@@ -1126,6 +1232,7 @@ class WordStudyWxFrame(wx.Frame):
         self.article_view.show_message("Select a book or map topic.")
 
     def on_topic_selected(self, event) -> None:
+        self._pending_study_scroll.pop("book", None)
         index = self.book_choice.GetSelection()
         if not 0 <= index < len(self.book_modules):
             return
@@ -1262,7 +1369,10 @@ class WordStudyWxFrame(wx.Frame):
             try:
                 self.save_note()
             finally:
-                self.session.save_reading_position(self.reading_resume_reference())
+                try:
+                    self.session.save_reading_position(self.reading_resume_reference())
+                finally:
+                    self.session.userdata.save_study_position(self._capture_study_position())
         except (OSError, sqlite3.DatabaseError) as exc:
             self.message(f"Could not save reading session: {exc}", error=True)
         finally:
@@ -1690,6 +1800,96 @@ def main() -> int:
                 assert not choice.GetItems()
             frame.session = original_session
             frame.refresh_modules()
+
+        # Use two real windows and separate fixture modules to verify startup
+        # restores all study panes, including a previously hidden commentary.
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            library = Library(root / "library")
+            bible = root / "study.bbl.mybible"
+            with sqlite3.connect(bible) as conn:
+                conn.execute("CREATE TABLE Bible (Book INTEGER, Chapter INTEGER, Verse INTEGER, Scripture TEXT)")
+                conn.execute("INSERT INTO Bible VALUES (43, 3, 17, 'Sample passage')")
+            library.import_file(bible)
+            selected = {}
+            for prefix in ("a", "b"):
+                for kind, schema, rows in (
+                    ("bok", "CREATE TABLE Book (Topic TEXT, Content TEXT)",
+                     [("First topic", "First"), ("Second topic", (prefix + " book line<br>") * 200)]),
+                    ("cmt", "CREATE TABLE Commentary (Book INTEGER, Chapter INTEGER, FromVerse INTEGER, ToVerse INTEGER, Scripture TEXT)",
+                     [(43, 3, 17, 17, (prefix + " commentary line<br>") * 200)]),
+                    ("dct", "CREATE TABLE Dictionary (Word TEXT, Definition TEXT)",
+                     [("G25", (prefix + " dictionary line<br>") * 200)]),
+                ):
+                    sample = root / f"{prefix}.{kind}.mybible"
+                    with sqlite3.connect(sample) as conn:
+                        conn.execute(schema)
+                        # Duplicate display names ensure selection is by file key.
+                        conn.execute("CREATE TABLE Details (Description TEXT, Abbreviation TEXT)")
+                        conn.execute("INSERT INTO Details VALUES (?, ?)", ("Same label", kind))
+                        table = {"bok": "Book", "cmt": "Commentary", "dct": "Dictionary"}[kind]
+                        placeholders = ",".join("?" for _ in rows[0])
+                        conn.executemany(f"INSERT INTO {table} VALUES ({placeholders})", rows)
+                    module = library.import_file(sample)[0]
+                    if prefix == "b":
+                        selected[kind] = module
+
+            reader = WordStudyWxFrame(library)
+            app.Yield()
+            reader.main_tabs.SetSelection(1)
+            reader.book_choice.SetSelection(reader.book_modules.index(selected["bok"]))
+            reader.on_book_module(None)
+            reader.topic_list.SetStringSelection("Second topic")
+            reader.on_topic_selected(None)
+            app.Yield()
+            reader.article_view.Scroll(0, 20)
+            reader.commentary_choice.SetSelection(reader.commentary_modules.index(selected["cmt"]))
+            reader.refresh_commentary()
+            reader.study.SetSelection(0)
+            app.Yield()
+            reader.commentary_view.SetFirstVisibleLine(25)
+            reader.study.SetSelection(1)
+            reader.dictionary_choice.SetSelection(reader.dictionary_modules.index(selected["dct"]))
+            reader.dictionary_term.ChangeValue("G25")
+            reader.lookup_dictionary()
+            app.Yield()
+            reader.dictionary_view.SetFirstVisibleLine(30)
+            reader.dictionary_term.ChangeValue("unsubmitted text")
+            expected = reader._capture_study_position()
+            assert expected.book.scroll[1] > 0
+            assert expected.commentary.scroll[1] > 0
+            assert expected.dictionary.scroll[1] > 0
+            assert expected.dictionary.item == "G25"
+            reader.Close()
+            app.Yield()
+
+            reopened = WordStudyWxFrame(Library(library.data_dir))
+            app.Yield()
+            assert reopened.main_tabs.GetSelection() == 1
+            assert reopened.study.GetSelection() == 1
+            assert reopened.current_article == (selected["bok"], "Second topic")
+            assert reopened.topic_list.GetStringSelection() == "Second topic"
+            assert reopened.dictionary_term.GetValue() == "G25"
+            assert "b dictionary line" in reopened.dictionary_view.GetText()
+            assert "b commentary line" in reopened.commentary_view.GetText()
+            assert reopened._capture_study_position() == expected
+            reopened.study.SetSelection(0)
+            app.Yield()
+            assert reopened.commentary_view.GetFirstVisibleLine() == expected.commentary.scroll[1]
+            # New sessions must also safely fall back if the old modules vanish.
+            reopened.Close()
+            app.Yield()
+            for module in selected.values():
+                library.uninstall_module(module)
+            fallback = WordStudyWxFrame(Library(library.data_dir))
+            app.Yield()
+            assert fallback.current_article is None
+            assert fallback.dictionary_term.GetValue() == "G25"
+            assert "a dictionary line" in fallback.dictionary_view.GetText()
+            assert "a commentary line" in fallback.commentary_view.GetText()
+            assert fallback.commentary_view.GetFirstVisibleLine() == 0
+            fallback.Close()
+            app.Yield()
 
         # Opening the module manager from Preferences must not overwrite the
         # first-use choice with the checkbox's previous value on OK.

@@ -24,7 +24,7 @@ class ReaderSession:
         self.reference = saved[1] if saved else Reference(43, 3, 16)
         self.refresh_modules(preferred_bible=saved[0] if saved else None)
 
-    def _module_key(self, module: Module) -> str:
+    def module_key(self, module: Module) -> str:
         # Relative paths survive moving the user's complete library.
         try:
             return module.path.relative_to(self.library.module_dir).as_posix()
@@ -35,7 +35,7 @@ class ReaderSession:
         """Remember the active Bible and passage, without changing notes/selection."""
         if self.bible is not None:
             self.userdata.save_reading_position(
-                self._module_key(self.bible), reference or self.reference)
+                self.module_key(self.bible), reference or self.reference)
 
     def refresh_modules(self, *, preferred_bible: str | None = None) -> None:
         """Refresh the inventory while retaining selections by installed file path."""
@@ -45,7 +45,7 @@ class ReaderSession:
         bibles = self.library.by_kind("bbl")
         self.bible = next((m for m in bibles if m.path == old_primary), None)
         if self.bible is None and preferred_bible is not None:
-            self.bible = next((m for m in bibles if self._module_key(m) == preferred_bible), None)
+            self.bible = next((m for m in bibles if self.module_key(m) == preferred_bible), None)
         if self.bible is None:
             self.bible = bibles[0] if bibles else None
         self.parallel_bible = next((m for m in bibles if m.path == old_parallel), None)

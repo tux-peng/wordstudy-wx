@@ -10,6 +10,7 @@ from fixtures import create_samples
 from wordstudy.modules import Library
 from wordstudy.reader_service import ReaderSession
 from wordstudy.references import Reference
+from wordstudy.storage import StudyPanePosition, StudyPosition, UserData
 
 
 class ReaderSessionTests(unittest.TestCase):
@@ -132,6 +133,51 @@ class ReaderSessionTests(unittest.TestCase):
         session.save_reading_position(Reference(0, 0, 0))
         reopened = ReaderSession(Library(self.library.data_dir))
         self.assertEqual(reopened.reference, Reference(43, 3, 16))
+
+    def test_study_position_survives_reopening_and_keeps_personal_data(self):
+        self.library.import_file(self.samples[0])
+        session = ReaderSession(self.library)
+        session.navigate("John 3:17")
+        session.save_reading_position()
+        session.save_note("My note")
+        session.toggle_bookmark()
+        # Simulate an existing personal database from before study resume.
+        with sqlite3.connect(session.userdata.path) as conn:
+            conn.execute("DROP TABLE study_position")
+        userdata = UserData(self.library.data_dir)
+        self.assertEqual(userdata.get_study_position(), StudyPosition())
+        saved = StudyPosition(
+            book=StudyPanePosition("bok/book.bok.mybible", "Chapter 2: café", (0, 42)),
+            commentary=StudyPanePosition("cmt/notes.cmt.mybible", "John 3:17", (0, 12)),
+            dictionary=StudyPanePosition("dct/lexicon.dct.mybible", "G25", (4, 80)),
+            main_tab="Books / Maps", study_tab="Dictionary",
+        )
+        userdata.save_study_position(saved)
+        reopened = ReaderSession(Library(self.library.data_dir))
+        self.assertEqual(reopened.userdata.get_study_position(), saved)
+        self.assertEqual(reopened.reference, Reference(43, 3, 17))
+        self.assertEqual(reopened.get_note(), "My note")
+        self.assertTrue(reopened.userdata.has_bookmark(reopened.reference))
+        reopened.userdata.save_study_position(StudyPosition())
+        self.assertEqual(UserData(self.library.data_dir).get_study_position(), StudyPosition())
+
+    def test_bad_study_position_values_are_ignored(self):
+        userdata = UserData(self.library.data_dir)
+        with sqlite3.connect(userdata.path) as conn:
+            conn.execute("INSERT INTO study_position VALUES(1, ?)", ("not JSON",))
+        self.assertEqual(userdata.get_study_position(), StudyPosition())
+        with sqlite3.connect(userdata.path) as conn:
+            conn.execute("UPDATE study_position SET state=? WHERE id=1", ("""{
+                "book":{"module_key":123,"item":null,"scroll":[-1, 7]},
+                "dictionary":{"module_key":"dct/demo","item":"G25","scroll":[true, 99999999999]},
+                "commentary":["bad"],
+                "main_tab":"Unknown tab","study_tab":{}
+            }""",))
+        state = userdata.get_study_position()
+        self.assertEqual(state.book, StudyPanePosition())
+        self.assertEqual(state.commentary, StudyPanePosition())
+        self.assertEqual(state.dictionary, StudyPanePosition("dct/demo", "G25"))
+        self.assertEqual((state.main_tab, state.study_tab), ("Bible", "Commentary"))
 
     def test_wx_entrypoints_parse_without_optional_toolkit(self):
         # Ensures CI can validate syntax before wxPython is installed.
