@@ -170,6 +170,7 @@ class WordStudyWxFrame(wx.Frame):
         self._sync_guard = False
         self._text_zoom = 0
         self._note_ref: Reference | None = None
+        self._reading_anchor_line: int | None = None
         self._verse_lines: dict[stc.StyledTextCtrl, list[tuple[int, int]]] = {}
         self._link_ranges: dict[stc.StyledTextCtrl, list[tuple[int, int, str]]] = {}
         self.search_hits = []
@@ -843,6 +844,25 @@ class WordStudyWxFrame(wx.Frame):
                 view.SetFirstVisibleLine(view.VisibleFromDocLine(line))
         finally:
             self._sync_guard = previous
+        self._remember_reading_anchor()
+
+    def _remember_reading_anchor(self) -> None:
+        # Record the actual viewport after an explicit selection. Scintilla can
+        # clamp a jump near the end of the chapter, especially in short chapters.
+        self._reading_anchor_line = self.primary_view.DocLineFromVisible(
+            self.primary_view.GetFirstVisibleLine())
+
+    def reading_resume_reference(self) -> Reference:
+        """Resume at the selected verse, or the first visible verse after scrolling."""
+        ref = self.session.reference
+        lines = self._verse_lines.get(self.primary_view, [])
+        if not lines:
+            return ref
+        top = self.primary_view.DocLineFromVisible(self.primary_view.GetFirstVisibleLine())
+        if self._reading_anchor_line is None or top == self._reading_anchor_line:
+            return ref
+        verse = next((number for number, line in reversed(lines) if line <= top), lines[0][0])
+        return Reference(ref.book, ref.chapter, verse)
 
     def navigate(self, ref: Reference | str) -> None:
         try:
@@ -984,6 +1004,8 @@ class WordStudyWxFrame(wx.Frame):
             self.refresh_reference_choices()
             self.refresh_note()
             self.refresh_commentary()
+        if verse is not None:
+            self._remember_reading_anchor()
         event.Skip()
 
     def on_reader_hotspot(self, event, source: stc.StyledTextCtrl) -> None:
@@ -1237,7 +1259,12 @@ class WordStudyWxFrame(wx.Frame):
 
     def on_close(self, event) -> None:
         try:
-            self.save_note()
+            try:
+                self.save_note()
+            finally:
+                self.session.save_reading_position(self.reading_resume_reference())
+        except (OSError, sqlite3.DatabaseError) as exc:
+            self.message(f"Could not save reading session: {exc}", error=True)
         finally:
             event.Skip()
 
@@ -1608,13 +1635,13 @@ def main() -> int:
                     (1, 1, 1, "First"), (1, 1, 3, "Third"),
                     (1, 4, 5, "Sparse chapter"), (43, 3, 16, "John"),
                     (43, 3, 18, "Another verse"),
-                ])
+                ] + [(43, 4, n, f"Verse {n}") for n in range(1, 101)])
             library.import_file(sample)
             frame.session = ReaderSession(library)
             frame.refresh_modules()
             assert frame.bible_book_choice.GetItems() == ["Genesis", "John"]
             assert frame.bible_book_choice.GetStringSelection() == "John"
-            assert frame.chapter_choice.GetItems() == ["3"]
+            assert frame.chapter_choice.GetItems() == ["3", "4"]
             assert frame.verse_choice.GetItems() == ["16", "18"]
             frame.verse_choice.SetSelection(1)
             frame.on_verse_selected(None)
@@ -1637,6 +1664,25 @@ def main() -> int:
             frame.on_reader_click(SimpleNamespace(Skip=lambda: None), frame.primary_view)
             assert frame.verse_choice.GetStringSelection() == "18"
             assert frame.session.reference == Reference(43, 3, 18)
+            # Close/reopen at an explicitly selected verse, including a short chapter.
+            frame.on_close(SimpleNamespace(Skip=lambda: None))
+            frame.session = ReaderSession(Library(library.data_dir))
+            frame.refresh_modules()
+            assert frame.session.reference == Reference(43, 3, 18)
+            assert frame.verse_choice.GetStringSelection() == "18"
+
+            # Scrolling without selecting another verse also resumes the viewport.
+            frame.navigate("John 4:1")
+            app.Yield()
+            line = dict(frame._verse_lines[frame.primary_view])[50]
+            frame.primary_view.SetFirstVisibleLine(frame.primary_view.VisibleFromDocLine(line))
+            app.Yield()
+            assert frame.reading_resume_reference() == Reference(43, 4, 50)
+            frame.on_close(SimpleNamespace(Skip=lambda: None))
+            frame.session = ReaderSession(Library(library.data_dir))
+            frame.refresh_modules()
+            assert frame.session.reference == Reference(43, 4, 50)
+            assert frame.verse_choice.GetStringSelection() == "50"
             library.uninstall_module(library.installed[0])
             frame.refresh_modules()
             for choice in (frame.bible_book_choice, frame.chapter_choice, frame.verse_choice):
