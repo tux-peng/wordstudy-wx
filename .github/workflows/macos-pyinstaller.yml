@@ -3,13 +3,14 @@ name: macOS app bundle
 on:
   workflow_dispatch:
   push:
-    branches: [feature/wxpython-migration, main]
+    branches: [feature/wxpython-migration, feature/macos-dmg, main]
     paths:
       - 'wordstudy/**'
       - 'tests/**'
       - 'pyproject.toml'
       - 'LICENSE'
       - 'packaging/build-macos.sh'
+      - 'packaging/dmg_license.py'
       - 'packaging/macos_entry.py'
       - 'packaging/build-icons.py'
       - 'packaging/org.wordstudy.WordStudyWX.svg'
@@ -35,11 +36,19 @@ jobs:
         with:
           python-version: '3.12'
       - name: Build and verify app bundle
-        run: PYTHON=python bash packaging/build-macos.sh
+        run: PYTHON=python bash packaging/build-macos.sh dmg
       - name: Upload app archive
         uses: actions/upload-artifact@v4
         with:
           name: WordStudy-macOS-${{ matrix.arch }}
           path: dist/macos/WordStudy-macOS-${{ matrix.arch }}.zip
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload licensed disk image
+        uses: actions/upload-artifact@v4
+        with:
+          name: WordStudy-macOS-${{ matrix.arch }}-dmg
+          path: dist/macos/WordStudy-macOS-${{ matrix.arch }}.dmg
           if-no-files-found: error
           retention-days: 30

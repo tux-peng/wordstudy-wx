@@ -1,6 +1,22 @@
 #!/usr/bin/env bash
 # Build a standalone macOS .app using native Python and PyInstaller.
+# Pass dmg (or --dmg) to also create a licensed disk image.
 set -euo pipefail
+
+MAKE_DMG=0
+case "$#" in
+    0) ;;
+    1)
+        case "$1" in
+            dmg|--dmg) MAKE_DMG=1 ;;
+            -h|--help)
+                echo "Usage: bash packaging/build-macos.sh [dmg|--dmg]"
+                echo "Build the app and ZIP; optionally also create a licensed DMG."
+                exit 0 ;;
+            *) echo "Unknown argument: $1" >&2; exit 2 ;;
+        esac ;;
+    *) echo "Usage: bash packaging/build-macos.sh [dmg|--dmg]" >&2; exit 2 ;;
+esac
 
 if [[ "$(uname -s)" != Darwin ]]; then
     echo "Build on macOS; PyInstaller cannot cross-compile a Mac app from Linux or Windows." >&2
@@ -99,3 +115,23 @@ ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
 printf '\nApp bundle: %s\nZIP archive: %s\n' "$APP" "$ZIP"
 printf 'Launch locally: open "%s"\n' "$APP"
 printf 'Ad-hoc signed only; not Developer ID signed or notarized.\n'
+
+if [[ "$MAKE_DMG" == 1 ]]; then
+    DMG="$DIST/WordStudy-macOS-$ARCH.dmg"
+    (
+        # Stage in a temporary directory and publish only a verified image.
+        WORK="$(mktemp -d "$DIST/.dmg-build.XXXXXX")"
+        trap 'rm -rf "$WORK"' EXIT
+        STAGE="$WORK/volume"
+        mkdir "$STAGE"
+        ditto "$APP" "$STAGE/WordStudy.app"
+        ln -s /Applications "$STAGE/Applications"
+        cp "$ROOT/LICENSE" "$STAGE/LICENSE.txt"
+        hdiutil create -volname WordStudy -srcfolder "$STAGE" \
+            -format UDZO -imagekey zlib-level=9 "$WORK/WordStudy.dmg"
+        "$PY" "$ROOT/packaging/dmg_license.py" "$WORK/WordStudy.dmg" "$ROOT/LICENSE"
+        hdiutil verify "$WORK/WordStudy.dmg"
+        mv -f "$WORK/WordStudy.dmg" "$DMG"
+    )
+    printf 'DMG disk image: %s\n' "$DMG"
+fi
