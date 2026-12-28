@@ -82,6 +82,22 @@ checks the frozen imports, and creates a ZIP:
 - dist/macos/WordStudy-macOS-arm64.zip (Apple Silicon) or
   dist/macos/WordStudy-macOS-x86_64.zip (Intel)
 
+To also create a compressed DMG with a drag-to-Applications shortcut and the
+Blue Oak Model License attached as a software license agreement, pass `dmg`:
+
+```sh
+PYTHON=python3.12 bash packaging/build-macos.sh dmg
+```
+
+This retains the app and ZIP and creates
+`dist/macos/WordStudy-macOS-arm64.dmg` or
+`dist/macos/WordStudy-macOS-x86_64.dmg`. The build verifies the embedded
+license resources and the disk image. The license helper is adapted from
+Jared Hobbs's MIT-licensed DMG license script; it uses `hdiutil udifrez`
+instead of the older Rez/flatten commands. Apple has deprecated this license
+mechanism, so the mount-time agreement may not appear on every macOS version.
+A `LICENSE.txt` copy is also included inside the DMG.
+
 Open the app with open dist/macos/WordStudy.app, or copy it to Applications.
 The recipient does not need Python or wxPython installed. Build separately
 with the appropriate native Python for each architecture; this is not a
@@ -93,8 +109,8 @@ and notarization. The macOS data path is
 ~/.local/share/wordstudy-wx/ (or under XDG_DATA_HOME), outside the app bundle.
 
 The macOS app bundle workflow can also be run from GitHub Actions. It builds
-separate Intel and Apple Silicon archives on native runners and uploads them
-after checking the frozen executable. Both macOS and Windows use the same SVG
+separate Intel and Apple Silicon ZIP archives and licensed DMGs on native
+runners and uploads them after checking the frozen executable and disk image. Both macOS and Windows use the same SVG
 artwork, converted at build time; Pillow is only a build dependency.
 
 Both portable builds include Certifi's CA certificate bundle. The module
